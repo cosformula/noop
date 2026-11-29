@@ -573,7 +573,7 @@ process.stdin.on("end", () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-}, 5_000);
+}, 15_000); // under load the 60 ms kill can land while the child Bun is still starting and be lost; it then sleeps its 5 s out
 
 test("a failed run that already did work is not retried, however its text reads", async () => {
   // The medic reports connection errors in its own result text. Replaying a run that ran a tool would repeat its
