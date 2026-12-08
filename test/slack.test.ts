@@ -115,7 +115,8 @@ test("Socket Mode: each envelope is acknowledged after the event was handed over
       },
       message(ws, m) {
         order.push(`ack ${JSON.parse(String(m)).envelope_id}`);
-        if (order.length === 2) ws.send(JSON.stringify({ type: "disconnect", reason: "refresh_requested" }));
+        // disconnect once both envelopes are acknowledged (not after the first ack: `order` holds the event too)
+        if (order.filter((o) => o.startsWith("ack ")).length === 2) ws.send(JSON.stringify({ type: "disconnect", reason: "refresh_requested" }));
       },
     },
   });
