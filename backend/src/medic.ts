@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { arch, homedir, platform, release } from "node:os";
 import { join } from "node:path";
 import { type Cfg, CODE, L, DATA, hostName, HOME_DIR, promptStdin, unshim } from "./core";
+import { shellBash } from "./shell";
 
 const STATE = join(HOME_DIR, "medic.json");
 const LOGDIR = join(HOME_DIR, "medic");
@@ -15,7 +16,7 @@ const LOGDIR = join(HOME_DIR, "medic");
 const tail = (f: string, n = 6000) => (existsSync(f) ? readFileSync(f, "utf8").slice(-n) : "");
 
 async function sh(cmd: string) {
-  const r = await $`sh -c ${cmd}`.quiet().nothrow();
+  const r = await $`${shellBash()} -c ${cmd}`.quiet().nothrow();
   return (r.stdout.toString() + r.stderr.toString()).trim().slice(-3000);
 }
 
