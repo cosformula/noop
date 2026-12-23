@@ -174,16 +174,33 @@ export function rejectionKind(depsExit: number, testOutput: string): { kind: "ti
  *  20 min for a suite CI runs in a few. */
 export const SUITE_DEADLINE_MS = 30 * 60_000;
 
-/** Run a command to completion, or kill its whole process group once `ms` passes (caffeinate and bun test's own
+/** Run a command to completion, or kill its whole process tree once `ms` passes (caffeinate and bun test's own
  *  workers included, so nothing is left holding the code directory). */
 export async function runWithDeadline(cmd: string[], cwd: string, ms: number): Promise<{ exitCode: number; stdout: string; stderr: string; timedOut: boolean }> {
   const p = Bun.spawn(cmd, { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: process.platform !== "win32", windowsHide: true });
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
-    try { process.platform === "win32" ? p.kill("SIGKILL") : process.kill(-p.pid, "SIGKILL"); } catch { try { p.kill("SIGKILL"); } catch {} }
+    try {
+      // Windows has no process groups, and killing only the parent leaves its children running
+      if (process.platform !== "win32") process.kill(-p.pid, "SIGKILL");
+      else if (p.exitCode === null) Bun.spawnSync(["taskkill", "/PID", String(p.pid), "/T", "/F"], { stdout: "ignore", stderr: "ignore", windowsHide: true, timeout: 5000 });
+    } catch {}
+    try { p.kill("SIGKILL"); } catch {}
+    // A child the kill missed (Git Bash's are not in the Windows process tree) still holds the pipes: stop reading
+    setTimeout(() => { for (const r of readers) void r.cancel().catch(() => {}); }, 1000);
   }, ms);
-  const [stdout, stderr, exitCode] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  const readers = [p.stdout.getReader(), p.stderr.getReader()];
+  const text = async (r: (typeof readers)[number]) => {
+    const decoder = new TextDecoder();
+    let out = "";
+    for (;;) {
+      const { done, value } = await r.read();
+      if (done) return out + decoder.decode();
+      out += decoder.decode(value, { stream: true });
+    }
+  };
+  const [stdout, stderr, exitCode] = await Promise.all([text(readers[0]), text(readers[1]), p.exited]);
   clearTimeout(timer);
   return { exitCode: timedOut ? 124 : exitCode, stdout, stderr, timedOut };
 }

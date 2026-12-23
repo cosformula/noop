@@ -1288,7 +1288,8 @@ test("bench lease: pauses other agents' trees, never the measuring agent's ances
   expect(pauseTargets([10, 99], table, 12)).toEqual([]); // the agent itself and a gone pid: nothing to pause
 });
 
-test("bench lease: a lease left by a dead holder resumes what it paused", async () => {
+// noop bench cannot pause agents on Windows (no SIGSTOP)
+test.skipIf(process.platform === "win32")("bench lease: a lease left by a dead holder resumes what it paused", async () => {
   const { recoverLease, leaseHeld, LEASE_FILE } = await import("../src/bench");
   const { mkdirSync, writeFileSync, existsSync } = await import("node:fs");
   const { dirname } = await import("node:path");
@@ -1328,7 +1329,7 @@ test("bench lease: noop bench refuses a --max outside 1-120 minutes", async () =
   expect(await benchCmd(["--"])).toBe(2);
 });
 
-test("bench lease: noop bench pauses a registered agent only for the command", async () => {
+test.skipIf(process.platform === "win32")("bench lease: noop bench pauses a registered agent only for the command", async () => {
   const { benchCmd, registerAgent, unregisterAgent, LEASE_FILE } = await import("../src/bench");
   const { existsSync } = await import("node:fs");
   const other = Bun.spawn(["sleep", "30"]);
@@ -1397,7 +1398,7 @@ test("an update overrides local edits, commits and branches, keeping a copy of e
   await $`git clone -q ${origin} ${dev}`.quiet();
   writeFileSync(join(dev, "a.ts"), "v1\n");
   await git(dev, "add", "."); await git(dev, "commit", "-qm", "v1"); await git(dev, "push", "-q", "origin", "HEAD:main");
-  await $`git clone -q ${origin} ${install}`.quiet();
+  await $`git clone -q -c core.autocrlf=false ${origin} ${install}`.quiet(); // Git for Windows would check out CRLF
   writeFileSync(join(dev, "a.ts"), "v2\n");
   await git(dev, "commit", "-qam", "v2"); await git(dev, "push", "-q", "origin", "HEAD:main");
   await git(install, "fetch", "-q");
