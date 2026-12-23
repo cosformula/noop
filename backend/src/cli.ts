@@ -37,7 +37,7 @@ import { isWrite, runTool } from "../cloud/src/tools";
 import { cloudDeploy, startCloudBridge } from "./cloud";
 import { adoptCloudUrl, clockSkewMs, readHubToml } from "./sync";
 import { judgeAccuracy, level, needsApproval, newerParkedCopy, newestParkedCopies, noteStuckRoutine, proposeBatch, resolveProposals, retireParkedCopy, retireUnrunnableCopy, retireUnrunnableProposed, routineParkedOnDecision, routineQueued, routinesAwaitingApproval, supersedeProposed } from "./autonomy";
-import { CODE, L, UPDATE_REQUEST, type UpdateState, setUpdateState, updateState, allowedClis, failoverAllowed, cliHintPatch, fleetClis, idTagFor, isPrimary, isCloudDeployHost, knownHostCaps, unrunnableReason, runningRev, setApprovalGate, setIdTag, normalizeRequires, TAG_GLOSSARY } from "./core";
+import { CODE, L, UPDATE_REQUEST, type UpdateState, setUpdateState, updateState, allowedClis, cliPolicy, failoverAllowed, cliHintPatch, fleetClis, idTagFor, isPrimary, isCloudDeployHost, knownHostCaps, unrunnableReason, runningRev, setApprovalGate, setIdTag, normalizeRequires, TAG_GLOSSARY } from "./core";
 import { accountEnv, accountsStatus, classify, failoverAccount, networkBlocked, pendingLoginIds, pickAccount, reportFailure, reportNetworkBlock, retryLogins, submitLoginCode, taskAccount } from "./accounts";
 import { channelPrompt, channels, resolveChannels, taskChannels, updateChannel } from "./channels";
 import { shellBash } from "./shell";
@@ -1103,7 +1103,7 @@ export async function tick(cfg: Cfg, background = false) {
     // (on macOS a parked subscription's check starts a `security` process)
     const startable = new Map<string, boolean>();
     const canStart = (m: Record<string, string>) => {
-      const k = JSON.stringify([allowedClis(m, cfg), cfg.clis?.agents?.[m.agent || "lead"] ?? null]);
+      const k = JSON.stringify([allowedClis(m, cfg), cliPolicy(m, cfg)]);
       if (!startable.has(k)) startable.set(k, !!taskAccount(cfg, m));
       return startable.get(k)!;
     };
@@ -1176,11 +1176,11 @@ async function planNow(cfg: Cfg, host: string) {
   const workers = onlineWorkers(cfg);
   const hosts = workers.map((h) => `- ${h.host}: ${h.caps.join(",")}`).join("\n");
   const clis = fleetClis([...workers.map((h) => h.caps), ...(!workerDisabled(cfg) ? [hostCaps(cfg)] : [])]);
-  // the owner's per-member CLI policy (Settings → Members → clis.agents): the planner suggests, it may not override it
+  // the owner's CLI order per task (Settings → Members, Slack, Discord): the planner suggests, it may not override it
   const fixed = new Map<string, string[]>();
   for (const t of todo) {
-    const a = t.meta.agent || "lead", per = cfg.clis?.agents?.[a];
-    if (Array.isArray(per) && per.length) fixed.set(a, per);
+    const own = cliPolicy(t.meta, cfg);
+    if (own) fixed.set(t.meta.id, own);
   }
   const r = await quickAsk(`You place tasks for an AI agent fleet running on several machines.
 For each task decide:
@@ -1190,7 +1190,7 @@ For each task decide:
   "" when any host will do). Only require what the work cannot be done without, and only words some host below has.
   Tags: ${Object.entries(TAG_GLOSSARY).map(([k, d]) => `${k} = ${d}`).join("; ")}.
 - cli: "claude" for engineering, debugging, design, UI or judgement; "codex" for routine triage, monitoring, reports, first-pass reviews.
-  A suggestion only — never pick against an agent's fixed CLI below. Installed in this fleet: ${clis.join(", ") || "(unknown)"}; never suggest another.
+  A suggestion only — never pick against a task's fixed CLI below. Installed in this fleet: ${clis.join(", ") || "(unknown)"}; never suggest another.
 - difficulty: "hard" or "normal".
 ${fixed.size ? `\nAgent CLI (the owner's setting — not yours to change):\n${[...fixed].map(([a, c]) => `- ${a}: fixed to ${c.join(" → ")} (leave cli out)`).join("\n")}\n` : ""}
 
@@ -1220,7 +1220,7 @@ Reply with exactly one fenced json block: {"<task id>": {"requires": "", "cli": 
         req = req.split(",").filter((r) => !soft.includes(r)).join(",");
         soft = [];
       }
-      const per = fixed.get(meta.agent || "lead");
+      const per = cliPolicy(meta, cfg);
       const hint = v.cli === "codex" || v.cli === "claude" ? v.cli : "";
       const channelSlugs = taskChannels(meta, v.channels);
       writeDoc(t.p, { ...meta, channels: channelSlugs, requires: req, ...(soft.length ? { soft_pins: soft.join(",") } : {}),
