@@ -30,8 +30,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # The NSH release Noop is packaged with: the repository variable NSH_VERSION (`v0.10.0`, `nightly`, or a commit to
-  # build from source), so switching needs no commit: `gh variable set NSH_VERSION -R huacnlee/noop -b v0.10.0`.
+  # The NSH release Noop is packaged with: the repository variable NSH_VERSION (`v0.11.0`, `nightly`, or a commit to
+  # build from source), so switching needs no commit: `gh variable set NSH_VERSION -R huacnlee/noop -b v0.11.0`.
   # A release tag reuses that release's prebuilt CLI and runtimes, so a release does not compile NSH.
   # Every job resolves it the same way, so all client runtimes and the OTA package share one commit.
   NSH_REF: ${{ vars.NSH_VERSION || 'nightly' }}
