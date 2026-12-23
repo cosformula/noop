@@ -19,6 +19,8 @@ export type HubEvent = {
   channel?: string;
   options?: string[];
   attachments?: string[];
+  /** Why the card `ref` was withdrawn: nothing is left to answer (the hub's decisions.tellWithdrawn). */
+  withdrawn?: string;
 };
 
 export type HostInfo = {
@@ -151,10 +153,11 @@ export function recommended(e: HubEvent): string | null {
 
 export const choiceLabel = (c: string) => (c === "all" ? L("All", "全部") : c === "none" ? L("None", "都不要") : c);
 
-/** The ids the owner has already answered, from the owner's own messages. */
+/** The ids with nothing left to answer: the owner answered them (from the owner's own messages), or the team withdrew them. */
 export function answeredIds(events: HubEvent[]): Set<string> {
   const done = new Set<string>();
   for (const e of events) {
+    if (e.withdrawn && e.ref) done.add(e.ref);
     if (e.kind !== "owner") continue;
     if (e.ref) done.add(e.ref);
     const m = e.text.match(LEADING_ID);
@@ -162,6 +165,9 @@ export function answeredIds(events: HubEvent[]): Set<string> {
   }
   return done;
 }
+
+/** The notice that withdrew a card, if it was. */
+export const withdrawalOf = (events: HubEvent[], ref: string): HubEvent | undefined => events.find((e) => e.withdrawn && e.ref === ref);
 
 export { answerOf } from "./answers";
 

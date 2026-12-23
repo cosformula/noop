@@ -2,6 +2,7 @@
 # End-to-end: sandbox data mirror synced to an offline fake of the Worker files API
 # (HUB_SYNC_FAKE = the real backend/cloud/src/files.ts over a local SQLite file), fake agent CLIs, run ticks.
 set -euo pipefail
+unset NOOP_AGENT # an agent runs this too, and `noop decide` answers for the owner only
 trap 'echo "FAIL: e2e.sh line $LINENO: $BASH_COMMAND" >&2' ERR
 SRC=$(cd "$(dirname "$0")/.." && pwd)
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
