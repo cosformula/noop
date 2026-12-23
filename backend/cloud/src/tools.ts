@@ -16,7 +16,7 @@ export type WriteOp =
   | { tool: "amend_task"; id: string; text: string }
   | { tool: "cancel_task"; id: string }
   | { tool: "set_priority"; id: string; priority: Priority }
-  | { tool: "reassign_task"; id: string; agent: string }
+  | { tool: "reassign_task"; id: string; agent?: string; host?: string }
   | { tool: "remember"; text: string; file: string }
   | { tool: "edit_memory"; file: string; match: string; text: string }
   | { tool: "answer_decision"; id: string; answer: string };
@@ -318,8 +318,9 @@ export const TOOLS: Tool[] = [
     inputSchema: obj({ id: str("Task id"), priority: str("New priority", { enum: [...PRIORITIES] }) }, ["id", "priority"]),
     description: "Change an open task's priority (urgent, high, normal, low); the scheduler picks higher priority first." },
   { name: "reassign_task", title: "Reassign a task", annotations: RW_IDEM, write: true,
-    inputSchema: obj({ id: str("A queued, waiting or blocked task"), agent: str("Agent name from list_agents") }, ["id", "agent"]),
-    description: "Give a task that has not started yet (or is parked) to a different agent." },
+    inputSchema: obj({ id: str("A queued, waiting or blocked task"), agent: str("Agent name from list_agents; leave out to keep the agent"),
+      host: str("Machine the task must run on, when the owner names one (from get_status); \"any\" lets every machine take it again") }, ["id"]),
+    description: "Give a task that has not started yet (or is parked) to a different agent, or to a machine the owner names. A machine only mentioned in the task's text does not move it: pass host." },
   { name: "remember", title: "Remember", annotations: RW, write: true,
     inputSchema: obj({ text: str("The rule or fact, one or two sentences, phrased so it is useful later (who/what it applies to, and why)"),
       file: str("memory/owner.md (who the owner is), memory/principles.md (how to work), memory/taste.md (UI/code taste), memory/projects.md, or agents/<name>/memory.md for one agent's know-how") }, ["text", "file"]),
@@ -373,11 +374,13 @@ export function writeOp(name: string, a: any, st: ToolStore): WriteOp | string {
       return { tool: name, id, priority };
     }
     case "reassign_task": {
-      const id = s(a.id), agent = s(a.agent);
-      if (!TASK_ID.test(id) || !agent) return "id and agent required";
-      if (!st.read(`agents/${agent}/profile.md`)) return `unknown agent ${agent} (see list_agents)`;
+      const id = s(a.id), agent = s(a.agent), host = s(a.host);
+      if (!TASK_ID.test(id) || !(agent || host)) return "id and agent or host required";
+      if (agent && !st.read(`agents/${agent}/profile.md`)) return `unknown agent ${agent} (see list_agents)`;
+      const hosts: string[] = host && host !== "any" ? (st.status().hosts ?? []).map((h: any) => h.host) : [];
+      if (host && host !== "any" && !hosts.includes(host)) return `unknown machine ${host} (${hosts.join(", ")})`;
       if (!open(id, ["inbox", "waiting", "blocked"])) return `${id} is not queued, waiting or blocked (a running task keeps its agent; amend it instead)`;
-      return { tool: name, id, agent };
+      return { tool: name, id, ...(agent ? { agent } : {}), ...(host ? { host } : {}) };
     }
     case "remember": {
       const text = s(a.text), file = s(a.file);

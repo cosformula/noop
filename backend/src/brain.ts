@@ -13,7 +13,7 @@ import { sharedSecrets } from "./secrets";
 import { channelPrompt } from "./channels";
 import { homedir } from "node:os";
 import { join, relative } from "node:path";
-import { DATA, HOME_DIR, L, P, loadConfig, _commitPush, _pull, journal, localTimeZone, locked, now, readDoc, today, writeDoc } from "./core";
+import { DATA, HOME_DIR, L, P, loadConfig, _commitPush, _pull, journal, knownWorkers, localTimeZone, locked, matches, now, readDoc, today, writeDoc } from "./core";
 import { type Ev, type FileRow, type ToolStore, type WriteOp, isWrite, listDecisions, parseDoc, listRoutines, listTasks, similarOpenTasks, editMemoryEntry, runTool, toolsFor, writeOp } from "../cloud/src/tools";
 
 // ---------------------------------------------------------------- the local tool store (the data repo on this machine)
@@ -119,10 +119,23 @@ export function dataActs(host: string, io = { pull: _pull, push: _commitPush }):
       const f = findTask(op.id, ["inbox", "waiting", "blocked"]);
       if (!f) return { ok: false, error: `${op.id} is not queued, waiting or blocked` };
       const { meta, body } = readDoc(f);
-      writeDoc(f, { ...meta, agent: op.agent }, `${body}\n\n## Reassigned ${now()}\nThe owner gave this task to ${op.agent} (was ${meta.agent ?? "?"}).\n`);
-      journal(host, `🔀 ${op.id} reassigned ${meta.agent ?? "?"} → ${op.agent} (owner chat)`);
-      await push(`[${host}] reassign ${op.id} ${op.agent}`);
-      return { ok: true, id: op.id, agent: op.agent };
+      const next: Record<string, string> = { ...meta, agent: op.agent || meta.agent, host: op.host || meta.host };
+      if (op.host) { // agents pin a machine as a `host:` tag; the owner's choice replaces that pin too
+        next.requires = (meta.requires ?? "").split(",").map((r) => r.trim()).filter((r) => r && !r.startsWith("host:")).join(",");
+        next.soft_pins = "";
+      }
+      if (op.host && op.host !== "any") { // a machine that can never take it would leave the task queued for good
+        const machine = knownWorkers().find((h) => h.host === op.host);
+        if (!machine) return { ok: false, error: `${op.host} is not a machine that runs tasks` };
+        const caps = [...machine.caps, ...Object.keys(machine.paused ?? {})];
+        if (!matches(next, caps)) return { ok: false, error: `${op.host} cannot run ${op.id}: it needs ${meta.requires || "tools its repo uses"}, and that machine has ${caps.join(", ")}` };
+      }
+      const moved = [...(op.agent ? [`${meta.agent ?? "?"} → ${op.agent}`] : []), ...(op.host ? [`${meta.host || "any"} → ${op.host}`] : [])].join(", ");
+      // its machine or agent changed: waiting for the old one is over
+      writeDoc(f, { ...next, parked: undefined, unservable_since: undefined }, `${body}\n\n## Reassigned ${now()}\nThe owner moved this task: ${moved}.\n`);
+      journal(host, `🔀 ${op.id} reassigned ${moved} (owner chat)`);
+      await push(`[${host}] reassign ${op.id} ${op.agent ?? op.host}`);
+      return { ok: true, id: op.id, agent: next.agent, host: next.host };
     }),
     remember: (op) => locked(async () => {
       await pull();
@@ -318,7 +331,7 @@ How to decide:
 - A memory is wrong, outdated or should go (${L(`"delete that one", "that is wrong"`, `"删掉那条", "记错了"`)}): find it with read_memory (query), then edit_memory; only when the
   owner asks. Without text it deletes the entry.
 - Answering or changing the answer to a decision card: answer_decision. Stop/drop a task only when clearly asked: cancel_task.
-  Priority / who does it: set_priority / reassign_task.
+  Priority / who does it / which machine: set_priority / reassign_task (host when the owner names a machine; text in the task does not move it).
 - Merging, releases, deploys, settings, money, messages to people: you cannot; create_task and the agent asks the owner
   with a decision card.
 
