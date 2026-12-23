@@ -259,7 +259,8 @@ export async function forceToUpstream(dir: string, switchTo: string | null, targ
 
 /** Move framework code to origin's new commits if they pass tests, overriding local changes. Returns true if updated. */
 export async function selfUpdate(opts: { busy?: number; force?: boolean; deploy?: boolean } = {}): Promise<boolean> {
-  // never swap code (and then restart) under running work: defer until this host is idle
+  // Never restart under running work. A caller that says how busy the host is waits until it is idle; the daemon (a host
+  // busy for hours, or the owner asking) updates the code now and lets the running tasks finish before it restarts.
   if ((opts.busy ?? 0) > 0 && !opts.force) return false;
   const g = (...a: string[]) => $`git ${a}`.cwd(CODE).quiet().nothrow();
   if (!existsSync(join(CODE, ".git"))) return false;

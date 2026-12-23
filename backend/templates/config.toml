@@ -14,6 +14,7 @@ prefer_wait_minutes = 10              # soft 'prefer' waits at most this long fo
 
 [update]
 check_minutes = 30                    # self-update framework code (git ff + bun test, auto-rollback)
+busy_hours = 6                        # a machine that is never idle checks after this long, then restarts once its running tasks finish
 
 [host]
 tick_seconds = 60

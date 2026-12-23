@@ -293,6 +293,18 @@ test("restart throttle: at most one voluntary restart per hour unless forced", a
   expect(restartAllowed(false, f, t + 31 * 60_000)).toBe(true);
 });
 
+// huacnlee-omarchy-lb, 2026-12-23: never idle, so it never looked, and ran 10 hours behind 12 merged fixes.
+test("a host that is never idle still checks for new framework code after a few hours", async () => {
+  const { updateDue } = await import("../src/cli");
+  const t = Date.parse("2026-12-24T00:00:00Z"), h = 3600_000;
+  const at = { everyMs: h / 2, busyMs: 6 * h, now: t };
+  expect(updateDue({ ...at, running: 0, last: t - h })).toBe(true);
+  expect(updateDue({ ...at, running: 0, last: t - h / 4 })).toBe(false);
+  expect(updateDue({ ...at, running: 3, last: t - 5 * h })).toBe(false);
+  expect(updateDue({ ...at, running: 3, last: t - 7 * h })).toBe(true);
+  expect(updateDue({ ...at, running: 3, last: t - 7 * h, everyMs: 12 * h })).toBe(false); // the owner set a longer interval
+});
+
 test("selfUpdate defers while tasks run on this host", async () => {
   const { selfUpdate } = await import("../src/setup");
   expect(await selfUpdate({ busy: 2 })).toBe(false);

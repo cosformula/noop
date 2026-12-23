@@ -760,6 +760,8 @@ Done when each task above is running, can run on a listed machine, or waits on t
 let running = 0;
 /** Set when the daemon is asked to stop or restart: running agents finish first instead of being killed and redone. */
 let draining = false;
+/** A new version is being tested while tasks run: start no benchmark beside its test suite. */
+let updating = false;
 const RESTART_FLAG = () => P("..", "restart-requested");
 /** Follow-up work a finished task still owes (retry bookkeeping etc.): drain waits for it too. */
 const inflight = new Set<Promise<unknown>>();
@@ -770,6 +772,16 @@ export function restartAllowed(force = false, file = LAST_RESTART(), t = Date.no
   if (force) return true;
   try { return t - Date.parse(readFileSync(file, "utf8").trim()) >= minGapMs; } catch { return true; }
 }
+const LAST_UPDATE_CHECK = () => P("logs", "last-update-check");
+/** Whether to look for new framework code now. An idle host looks every `everyMs`. A host that is never idle used to
+ *  never look at all (huacnlee-omarchy-lb, 2026-12-23: 10 hours and 12 commits behind): after `busyMs` without a check
+ *  it looks anyway, and a new version then lets the running work finish and starts nothing new until the restart.
+ *  `last` survives a restart, so a daemon that keeps being restarted under load gets there too. */
+export function updateDue(o: { running: number; last: number; everyMs: number; busyMs: number; now?: number }): boolean {
+  return (o.now ?? Date.now()) - o.last > (o.running > 0 ? Math.max(o.busyMs, o.everyMs) : o.everyMs);
+}
+const noteUpdateCheck = () => { try { mkdirSync(P("logs"), { recursive: true }); writeFileSync(LAST_UPDATE_CHECK(), now()); } catch {} };
+const lastUpdateCheck = (): number => { try { return Date.parse(readFileSync(LAST_UPDATE_CHECK(), "utf8").trim()) || 0; } catch { return 0; } };
 async function drainAndExit(why: string, host: string) {
   if (draining) return;
   draining = true;
@@ -1200,7 +1212,7 @@ export async function tick(cfg: Cfg, background = false) {
       if (!startable.has(k)) startable.set(k, !!taskAccount(cfg, m));
       return startable.get(k)!;
     };
-    const benchBusy = running > 0 && !!benchRunning(host, runningIds);
+    const benchBusy = updating || (running > 0 && !!benchRunning(host, runningIds));
     // a task still running here can be queued again by a host that thinks this one is offline: never start it twice
     // An excluded exclusive task waits until the tasks started after it finish; its claim just failed anyway.
     const untried = (m: Record<string, string>) => !tried.has(m.id);
@@ -1530,6 +1542,8 @@ async function daemon(cfg: Cfg) {
   // a stray rejection (a voided notify/medic) used to kill the process → systemd restart → running work requeued
   process.on("unhandledRejection", (e) => console.error("unhandled rejection", e));
   process.on("uncaughtException", (e) => console.error("uncaught exception", e));
+  // the first check comes as soon as the host is idle, whatever the file says; the file only times the busy one
+  if (!lastUpdateCheck()) noteUpdateCheck();
   let lastUpdate = 0, failures = 0;
   for (;;) {
     const c = loadConfig();
@@ -1539,11 +1553,11 @@ async function daemon(cfg: Cfg) {
     if ("error" in awake && !("error" in was)) journal(host, L(`⚠️ lost the sleep block: ${awake.error}`, `⚠️ 阻止睡眠失效：${awake.error}`));
     if ("how" in awake && "error" in was) journal(host, `☕ awake again: ${awake.how}`);
     if (adoptCloudUrl(c.cloud?.url)) journal(host, `☁️ hub moved: now syncing with ${c.cloud.url}`);
-    if (existsSync(RESTART_FLAG())) { // `hub restart` (throttled) / `hub restart --force`
+    if (!updating && existsSync(RESTART_FLAG())) { // `hub restart` (throttled) / `hub restart --force`
       const force = readFileSync(RESTART_FLAG(), "utf8").includes("force");
       if (restartAllowed(force)) { unlinkSync(RESTART_FLAG()); void drainAndExit("restart", host); }
     }
-    if (!draining) await ownerUpdate(c, host);
+    if (!draining && !updating) await ownerUpdate(c, host);
     await locked(() => guardMemory(host)); // damage sync reported since the last tick; the daily memory snapshot
     if (!draining) void usageHeartbeat(c).catch(() => null);
     void watchSimulator(hostCaps(c).includes("ios"), (fault) => journal(host, fault ? `📵 ios paused on this machine: ${fault}` : "📱 ios is back: simctl answers again")).catch((e) => console.error("simulator probe", e));
@@ -1551,13 +1565,21 @@ async function daemon(cfg: Cfg) {
       console.error("tick failed", e);
       if (++failures >= 3) void medic(`noop daemon: ${failures} consecutive tick failures on ${host}.\n${(e as Error)?.stack ?? e}`, c, { auto: true, kind: "daemon" });
     }
-    // self-update only when idle and not restarted within the hour; otherwise check again next tick
-    if (!draining && running === 0 && restartAllowed() && Date.now() - lastUpdate > (c.update?.check_minutes ?? 30) * 60_000) {
+    // self-update when idle, or when this host has been busy for hours; never within an hour of the last restart or beside a benchmark task
+    if (!draining && !updating && restartAllowed() && !leaseHeld() && !(running && benchRunning(host)) && updateDue({ running, last: running ? lastUpdateCheck() : lastUpdate,
+      everyMs: (c.update?.check_minutes ?? 30) * 60_000, busyMs: (c.update?.busy_hours ?? 6) * 3600_000 })) {
       lastUpdate = Date.now();
-      if (await selfUpdate({ busy: running }).catch(() => false)) {
-        journal(host, "⬆️ framework self-updated; restarting when workers finish");
+      noteUpdateCheck();
+      updating = true;
+      const update = track(selfUpdate().catch(() => false).then((updated) => { // tracked: a stop waits, so untested code never stays
+        updating = false;
+        if (!updated || draining) return;
+        journal(host, `⬆️ framework self-updated; restarting ${running ? `after ${running} running task(s)` : "now"}`);
         void drainAndExit("self-update", host); // service manager restarts us on the new code
-      }
+      }));
+      // Testing the new code can take half an hour. With tasks running the loop goes on, or the missing heartbeat makes
+      // this host look offline and its tasks start again on another one; an idle host waits, so nothing starts mid-swap.
+      if (!running) await update;
     }
     await nap(every);
   }
