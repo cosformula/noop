@@ -338,11 +338,11 @@ test("a release's test suite that never exits is stopped at its deadline, childr
   const { shellBash } = await import("../src/shell"); // the Windows service has no sh on PATH, only Git\cmd
   // 2026-12-07: a hung `bun test` held self-update, and with it the heartbeat, for 35 h
   const started = Date.now();
-  const hung = await runWithDeadline([shellBash(), "-c", "echo started; sleep 30 & wait"], tmpdir(), 300);
+  const hung = await runWithDeadline([shellBash(), "-c", "echo started; sleep 30 & wait"], tmpdir(), 2_000); // under load bash took over 300 ms to echo
   expect(hung.timedOut).toBe(true);
   expect(hung.exitCode).not.toBe(0);
   expect(hung.stdout).toContain("started");
-  expect(Date.now() - started).toBeLessThan(5_000);
+  expect(Date.now() - started).toBeLessThan(10_000);
   const ok = await runWithDeadline([shellBash(), "-c", "echo done"], tmpdir(), 5_000);
   expect(ok).toEqual({ exitCode: 0, stdout: "done\n", stderr: "", timedOut: false });
 });
@@ -1459,7 +1459,7 @@ test("an update overrides local edits, commits and branches, keeping a copy of e
   r = await forceToUpstream(install, "main", "origin/main", backup);
   expect(r.ok).toBe(true);
   expect((await git(install, "rev-parse", saved)).stdout.toString().trim()).toBe(detached);
-});
+}, 180_000); // dozens of git spawns: ~5 s idle, but over 60 s on this suite's self-update runs at load 20-40/8 cores with swap full
 
 test("a TodoWrite list becomes the run's plan, the step in progress named by its active form", () => {
   expect(planOf({ todos: [
