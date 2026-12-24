@@ -63,6 +63,7 @@ hub add "windows only" -r os:windows >/dev/null
 # how many tasks one tick runs depends on the host load (a busy macOS runner runs one), so tick until a condition holds
 tick_until() { for _ in 1 2 3 4 5 6 7 8; do hub tick >/dev/null; eval "$1" && return; done; }
 tick_until "test -f tasks/done/T-0001.md && grep -qs held: decisions/open/D-0001.md"
+[ "$(uname)" != Linux ] || test -d "$W/tmp/T-0001" # its own temp folder, not /tmp
 hub status
 test -f tasks/done/T-0001.md || { echo "FAIL: T-0001 should be done"; exit 1; }
 test -f tasks/blocked/T-0002.md && test -f decisions/open/D-0001.md
